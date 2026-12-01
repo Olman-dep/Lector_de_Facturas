@@ -1,136 +1,180 @@
-# 📦 Escáner de Facturas e Inventario Automático (Costo $0)
+# 📦 Inventario por Foto de Factura
 
-Sistema local en Python que permite tomar fotos de facturas con el celular, extraer los productos y cantidades mediante **Tesseract OCR + OpenCV**, validar coincidencias de nombres y actualizar automáticamente un archivo de inventario en **Excel (`.xlsx`)**.
+Sistema local en Python: tomas una foto de la factura con el celular, el sistema **lee los productos y cantidades**, tú **revisas y corriges** en pantalla, y al confirmar se **actualiza el inventario en Excel**.
 
----
+- 💸 Costo $0, sin suscripciones ni APIs externas.
+- 🔒 Funciona sin internet; tus facturas no salen de tu computador.
+- ✅ **Nada se guarda sin tu confirmación.** El OCR propone, tú decides.
 
-## 🏗️ Arquitectura del Sistema (Pipeline)
-
-1. **Captura:** Envío de foto desde el celular mediante una interfaz web local (**Streamlit**) o un bot de **Telegram**.
-2. **Preprocesamiento (`OpenCV`):** Limpieza de sombras, escala de grises y binarización adaptativa para maximizar la precisión del OCR.
-3. **Extracción de Texto (`Tesseract`):** Lectura de caracteres configurada para bloques de recibos/facturas (`--psm 6`).
-4. **Parseo de Datos (`Regex` / `Ollama`):** Estructuración del texto crudo en listas de ítems (`producto`, `cantidad`, `precio`).
-5. **Validación (*Human-in-the-loop*):** Vista previa editable para corregir posibles errores de lectura antes de escribir en disco.
-6. **Actualización de Excel (`RapidFuzz` + `OpenPyXL`):** Búsqueda difusa (*fuzzy matching*) contra el catálogo existente para sumar el stock y registrar el historial.
+> **Expectativa realista:** esto es un *asistente de captura*, no una automatización total. En tirillas térmicas y abreviaturas raras, el OCR fallará en algunos renglones. Lo normal es ahorrarte entre el 70 y el 80 % de la digitación y corregir el resto en la pantalla de revisión. Con el uso mejora, porque aprende tus correcciones (ver [Alias](#-cómo-aprende-el-sistema)).
 
 ---
 
-## 📁 Estructura Recomendada del Proyecto
+## 🔄 Cómo funciona
+
+```text
+📱 Foto  →  🖼️ Limpieza (OpenCV)  →  🔤 OCR (Tesseract)  →  🧮 Regex
+                                                              │
+        📊 Excel actualizado  ←  ✅ Confirmas  ←  ✏️ Revisas y corriges
+```
+
+1. **Captura:** foto desde el celular vía interfaz web local (Streamlit).
+2. **Preprocesamiento:** escala de grises, aumento de tamaño, reducción de ruido y binarización adaptativa.
+3. **OCR por coordenadas:** `pytesseract.image_to_data` devuelve cada palabra con su posición; se agrupan por renglón.
+4. **Parseo con Regex:** se descartan encabezados y totales (TOTAL, IVA, NIT…) y se extrae `cantidad + producto`.
+5. **Emparejamiento:** cada texto se cruza con tu catálogo, primero por alias aprendidos y luego por similitud de texto (`RapidFuzz`).
+6. **Revisión humana:** tabla editable con similitud y confianza del OCR por fila.
+7. **Actualización:** al confirmar, se suma el stock, se registra el historial y se guardan los alias nuevos.
+
+---
+
+## 📁 Estructura del proyecto
 
 ```text
 inventario-ocr/
-│
 ├── data/
-│   ├── inventario.xlsx         # Archivo principal con hojas: 'Inventario' e 'Historial'
-│   └── facturas_procesadas/    # Respaldo de imágenes ya escaneadas
-│
+│   └── inventario.xlsx          # Hojas: Inventario, Historial, Alias
 ├── src/
 │   ├── __init__.py
-│   ├── preprocesamiento.py     # Filtros de OpenCV (escala de grises, threshold, deskew)
-│   ├── ocr_engine.py           # Wrapper de pytesseract
-│   ├── parser.py               # Extracción de ítems (Regex o conexión a Ollama local)
-│   └── excel_manager.py        # Lógica de RapidFuzz y escritura con OpenPyXL
-│
-├── app.py                      # Interfaz web local (Streamlit) para subir fotos y confirmar datos
-├── requirements.txt            # Dependencias de Python
-└── README.md                   # Documentación del proyecto
+│   ├── preprocesamiento.py      # Filtros OpenCV
+│   ├── parser.py                # Líneas por coordenadas + Regex
+│   └── excel_manager.py         # Catálogo, fuzzy matching, alias y escritura
+├── app.py                       # Interfaz Streamlit (foto + revisión)
+├── requirements.txt
+└── README.md
 ```
 
 ---
 
-## 🛠️ Requisitos Previos e Instalación
+## 🛠️ Instalación
 
-### 1. Instalar el motor binario de Tesseract OCR
-Python necesita que el programa base esté instalado en tu sistema operativo:
+### 1. Instalar Tesseract (motor del OCR)
 
-* **Windows:**
-  1. Descarga el instalador desde [UB-Mannheim Tesseract](https://github.com/UB-Mannheim/tesseract/wiki).
-  2. Durante la instalación, marca la casilla de idiomas adicionales y selecciona **Spanish (`spa`)**.
-  3. Agrega la ruta de instalación (por defecto `C:\Program Files\Tesseract-OCR`) a las **Variables de Entorno (PATH)** de Windows.
+| Sistema | Comando / pasos |
+|---|---|
+| **Windows** | Descarga el instalador de [UB-Mannheim](https://github.com/UB-Mannheim/tesseract/wiki), marca el idioma **Spanish** durante la instalación y agrega `C:\Program Files\Tesseract-OCR` al `PATH`. |
+| **Ubuntu/Debian** | `sudo apt install tesseract-ocr tesseract-ocr-spa` |
+| **macOS** | `brew install tesseract tesseract-lang` |
 
-* **Linux (Ubuntu/Debian):**
-  ```bash
-  sudo apt update
-  sudo apt install tesseract-ocr tesseract-ocr-spa
-  ```
+Verifica con:
 
-* **macOS:**
-  ```bash
-  brew install tesseract tesseract-lang
-  ```
-
-Verifica que quedó bien instalado ejecutando en tu terminal:
 ```bash
 tesseract --version
+tesseract --list-langs   # debe aparecer 'spa'
 ```
 
----
-
-### 2. Configurar el entorno de Python
-
-Clona o crea tu carpeta de proyecto, abre una terminal dentro de ella y crea un entorno virtual:
+### 2. Entorno de Python
 
 ```bash
-# Crear entorno virtual
 python -m venv venv
+venv\Scripts\activate        # Windows
+source venv/bin/activate     # Linux / macOS
 
-# Activar en Windows:
-venv\Scripts\activate
-
-# Activar en Linux/Mac:
-source venv/bin/activate
-```
-
-Crea un archivo llamado `requirements.txt` con el siguiente contenido:
-```text
-opencv-python-headless==4.9.0.80
-pytesseract==0.3.10
-openpyxl==3.1.2
-rapidfuzz==3.6.1
-streamlit==1.32.0
-pandas==2.2.1
-Pillow==10.2.0
-```
-
-Instala todas las librerías:
-```bash
 pip install -r requirements.txt
 ```
 
 ---
 
-## 📊 Estructura del Excel (`data/inventario.xlsx`)
+## ▶️ Uso
 
-Antes de correr el sistema, crea un archivo de Excel llamado `inventario.xlsx` dentro de la carpeta `data/` con dos pestañas exactas:
+```bash
+streamlit run app.py --server.address 0.0.0.0
+```
 
-1. **Pestaña `Inventario`:**
-   * **Columna A (`Producto`):** Nombre estándar del artículo (ej. `Arroz Diana 500g`).
-   * **Columna B (`Stock`):** Cantidad numérica actual (ej. `15`).
-   * **Columna C (`Ultima_Actualizacion`):** Fecha del último ingreso.
+- **Desde el PC:** abre `http://localhost:8501`.
+- **Desde el celular:** conéctate al mismo Wi-Fi y abre `http://IP-DE-TU-PC:8501`.
+- Si la cámara no abre (muchos navegadores móviles la exigen por HTTPS), usa **"Subir imagen"** y elige *Tomar foto* en el celular.
 
-2. **Pestaña `Historial`:**
-   * **Columna A (`Fecha`):** Timestamp de la operación.
-   * **Columna B (`Texto_OCR`):** Nombre tal como lo leyó la factura.
-   * **Columna C (`Producto_Asignado`):** Nombre con el que hizo match en el inventario.
-   * **Columna D (`Cantidad_Sumada`):** Unidades agregadas.
+**Flujo de uso:**
 
----
+1. Toma o sube la foto.
+2. Revisa la tabla: corrige cantidades, cambia el producto con el desplegable, desmarca **Incluir** para descartar filas o agrega las que el OCR omitió.
+3. Presiona **✅ Confirmar y actualizar inventario**.
 
-## 🚀 Hoja de Ruta (Roadmap de Desarrollo)
-
-- [ ] **Fase 1: Prueba de laboratorio OCR (`preprocesamiento.py` + `ocr_engine.py`)**
-  - Tomar 3 a 5 fotos reales de tus facturas con distinta iluminación.
-  - Ajustar los parámetros de `cv2.adaptiveThreshold` hasta lograr una lectura limpia de los nombres y cantidades.
-- [ ] **Fase 2: Extractor de ítems (`parser.py`)**
-  - Implementar expresiones regulares si tus proveedores tienen un formato fijo, o instalar [Ollama](https://ollama.com/) en local (ej. modelo `qwen2.5:3b`) para extraer el JSON automáticamente de cualquier formato de factura.
-- [ ] **Fase 3: Conexión a Excel (`excel_manager.py`)**
-  - Configurar `rapidfuzz` con un umbral de similitud del `80%` para asociar abreviaturas de factura con tu catálogo real.
-- [ ] **Fase 4: Interfaz móvil local (`app.py`)**
-  - Crear una vista rápida en Streamlit con `st.camera_input()` o `st.file_uploader()` y una tabla editable (`st.data_editor()`) para revisar y confirmar los datos desde el celular conectado al mismo Wi-Fi.
+> ⚠️ Cierra `inventario.xlsx` en Excel antes de confirmar; si está abierto, no se puede guardar y la app te lo avisará.
 
 ---
 
-## 💡 Consejos para mejores resultados en las fotos
-* **Iluminación uniforme:** Evita sombras proyectadas por el propio celular sobre el papel.
-* **Contraste:** Coloca la factura (especialmente si es papel térmico blanco) sobre una superficie oscura (una mesa de madera oscura o un cuaderno negro) para facilitar el recorte automático de bordes.
-* **Papel arrugado:** Estira bien la tirilla antes de tomar la foto; las ondas deforman las letras y confunden a Tesseract.
+## 📊 Estructura del Excel
+
+Archivo `data/inventario.xlsx` con **tres hojas** (ya incluido con datos de ejemplo):
+
+| Hoja | Columnas |
+|---|---|
+| **Inventario** | `Producto` · `Stock` · `Ultima_Actualizacion` |
+| **Historial** | `Fecha` · `Texto_OCR` · `Producto_Asignado` · `Cantidad_Sumada` |
+| **Alias** | `Texto_OCR` · `Producto` |
+
+Reemplaza los productos de ejemplo por tu catálogo real (nombres estándar, por ejemplo `Arroz Diana 500g`).
+
+---
+
+## 🧠 Cómo aprende el sistema
+
+Cada vez que confirmas, la corrección se guarda en la hoja **Alias**. Si hoy el OCR lee `ARR DIANA 500G` y lo asignas a `Arroz Diana 500g`, la próxima vez ese emparejamiento aparece solo, con 100 % de similitud. No usa IA: es una tabla de equivalencias que crece con tu uso.
+
+Si el emparejamiento automático es incorrecto, corrígelo en la tabla: la corrección sobrescribe lo que se guarde como alias nuevo.
+
+---
+
+## ⚙️ Ajustes que probablemente necesitarás
+
+| Archivo | Qué ajustar | Cuándo |
+|---|---|---|
+| `parser.py` → `PATRON_INICIO` / `PATRON_FINAL` | Expresiones regulares del formato de línea | Casi siempre: cada proveedor imprime distinto |
+| `parser.py` → `IGNORAR` | Palabras que descartan un renglón | Si entran encabezados o totales como productos |
+| `parser.py` → `--psm 6` | Prueba `--psm 4` (columnas) o `--psm 11` (texto disperso) | Si el OCR mezcla renglones |
+| `preprocesamiento.py` → `adaptiveThreshold` | Bloque (`31`) y constante (`15`); o quitarlo y usar solo gris | Si las letras salen cortadas o con mucho ruido |
+| `excel_manager.py` → `umbral=70` | Similitud mínima para sugerir un producto | Si sugiere demasiado o muy poco |
+
+> 💡 Cuidado con productos casi idénticos (`Arroz Diana 500g` vs `Arroz Diana 1kg`): se parecen mucho en texto. Por eso la revisión humana no es opcional.
+
+---
+
+## 📸 Consejos para mejores fotos
+
+- **Luz uniforme**, sin que tu celular proyecte sombra sobre el papel.
+- **Fondo oscuro** (mesa o cuaderno negro) para que la factura resalte.
+- **Papel estirado**, sobre todo en tirillas térmicas arrugadas.
+- **De frente y sin inclinar**, con la factura llenando el encuadre y el texto nítido (toca la pantalla para enfocar).
+
+---
+
+## 🩺 Problemas frecuentes
+
+| Síntoma | Causa probable / solución |
+|---|---|
+| `TesseractNotFoundError` | Tesseract no está instalado o no está en el `PATH`. En Windows, agrega a `pytesseract.pytesseract.tesseract_cmd` la ruta completa al `.exe`. |
+| Texto en español con errores raros | Falta el idioma `spa`. Revisa con `tesseract --list-langs`. |
+| `PermissionError` al confirmar | `inventario.xlsx` está abierto en Excel. Ciérralo. |
+| La tabla sale vacía | Los patrones Regex no coinciden con tu formato. Ajusta `parser.py`. |
+| La cámara no abre en el celular | El navegador exige HTTPS. Usa "Subir imagen" → *Tomar foto*. |
+
+---
+
+## ⚠️ Limitaciones conocidas
+
+- **Excel como base de datos:** sirve para un negocio pequeño, pero no maneja bien varios usuarios a la vez. Si el sistema crece, migrar a SQLite es sencillo y sigue siendo local.
+- **Facturas duplicadas:** hoy no se detectan. Si escaneas la misma factura dos veces, el stock se suma doble. Revisa el `Historial` antes de reprocesar.
+- **Sin corrección de perspectiva:** las fotos muy inclinadas rinden peor.
+
+---
+
+## 🗺️ Hoja de ruta
+
+- [x] Pipeline base: preprocesamiento → OCR → Regex → revisión → Excel
+- [x] Tabla de alias que aprende de las correcciones
+- [ ] Probar con 3 a 5 facturas reales de tus proveedores y afinar los patrones Regex
+- [ ] Corrección de perspectiva (detectar bordes de la factura y enderezar)
+- [ ] Detección de facturas duplicadas (hash de imagen o número de factura)
+- [ ] Botón para deshacer la última operación usando el `Historial`
+- [ ] Migración opcional a SQLite con exportación a Excel
+- [ ] `.gitignore` (`venv/`, `data/`) y facturas de ejemplo para pruebas
+
+---
+
+## 🧰 Tecnologías
+
+Python · OpenCV · Tesseract OCR (`pytesseract`) · RapidFuzz · OpenPyXL · Streamlit · Pandas
+
+> **Sobre "sin IA":** el sistema no usa modelos de IA generativa ni servicios externos. Tesseract internamente usa una red neuronal (LSTM) para reconocer caracteres, pero corre 100 % local y de forma ligera.
