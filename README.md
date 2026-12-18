@@ -1,248 +1,511 @@
-# 📦 Inventario por Foto de Factura
+# 📦 Inventario OCR — Gestión de inventario mediante facturas
 
-Sistema local en Python: tomas una foto de la factura con el celular, el sistema **lee los productos y cantidades**, tú **revisas y corriges** en pantalla, y al confirmar se **actualiza el inventario en Excel**.
+Sistema local desarrollado en Python para digitalizar facturas físicas y automatizar la actualización de inventarios en Excel mediante reconocimiento óptico de caracteres (OCR).
 
-- 💸 Costo $0, sin suscripciones ni APIs externas.
-- 🔒 Funciona sin internet; tus facturas no salen de tu computador.
-- ✅ **Nada se guarda sin tu confirmación.** El OCR propone, tú decides.
+El sistema permite capturar una fotografía de una factura, extraer automáticamente los productos y sus cantidades, revisar y corregir los resultados desde una interfaz web y actualizar el inventario únicamente después de la confirmación del usuario.
 
-> **Expectativa realista:** es un *asistente de captura*, no una automatización total. En tirillas térmicas y abreviaturas raras el OCR fallará en algunos renglones. Lo normal es ahorrarte entre el 70 y el 80 % de la digitación y corregir el resto en la pantalla de revisión. Con el uso mejora, porque aprende tus correcciones (hoja **Alias**).
+![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
+![Architecture](https://img.shields.io/badge/Architecture-Hexagonal-informational)
+![OCR](https://img.shields.io/badge/OCR-Tesseract-orange)
+![Testing](https://img.shields.io/badge/Testing-Pytest-green)
+![Cost](https://img.shields.io/badge/Cost-100%25%20Local-success)
 
 ---
 
-## 🏛️ Arquitectura (hexagonal)
+## ✨ Características principales
 
-El núcleo (dominio + aplicación) no conoce OpenCV, Tesseract, Excel ni Streamlit. Todo lo externo entra por **puertos** (`Protocol`) y se implementa en **adaptadores**.
+- **Procesamiento local:** no requiere APIs externas, servicios en la nube ni suscripciones.
+- **Reconocimiento OCR:** extracción de texto mediante Tesseract y procesamiento de imágenes con OpenCV.
+- **Identificación de productos:** búsqueda mediante coincidencias exactas y similitud difusa con RapidFuzz.
+- **Revisión humana:** permite modificar productos, cantidades y registros antes de actualizar el inventario.
+- **Aprendizaje incremental:** registra alias de productos para mejorar futuras identificaciones.
+- **Control de inventario:** actualiza existencias y registra el historial de movimientos.
+- **Persistencia segura:** escritura atómica mediante archivos temporales y reemplazo del libro Excel.
+- **Arquitectura desacoplada:** implementación basada en arquitectura hexagonal, principios SOLID e inyección de dependencias.
+
+> **Importante:** el sistema funciona como un asistente de captura, no como un proceso de automatización completamente autónomo. Los resultados del OCR siempre deben revisarse antes de confirmar una operación.
+
+## 📑 Tabla de contenido
+
+1. [Flujo de funcionamiento](#-flujo-de-funcionamiento)
+2. [Demostración del proceso](#-uso-del-sistema)
+3. [Requisitos e instalación](#-requisitos-e-instalación)
+4. [Arquitectura del proyecto](#-arquitectura-del-proyecto)
+5. [Estructura de directorios](#-estructura-de-directorios)
+6. [Persistencia y estructura de Excel](#-persistencia-y-estructura-de-excel)
+7. [Configuración](#-configuración)
+8. [Pruebas](#-pruebas)
+9. [Limitaciones conocidas](#-limitaciones-conocidas)
+10. [Hoja de ruta](#-hoja-de-ruta)
+11. [Tecnologías utilizadas](#-tecnologías-utilizadas)
+
+---
+
+## 🔄 Flujo de funcionamiento
+
+El procesamiento de una factura se divide en varias etapas independientes:
 
 ```text
-                 ┌──────────────── ui (adaptador primario) ────────────────┐
-                 │  Streamlit  ──►  casos de uso (ProcesarFactura, ...)     │
-                 └──────────────────────────┬───────────────────────────────┘
-                                            │
-        ┌───────────────────────────────────▼───────────────────────────────┐
-        │ application:  casos de uso + EmparejadorCatalogo + PUERTOS        │
-        │ domain:       modelos, errores, normalizar, agrupar_en_lineas     │
-        └───────▲──────────▲───────────▲──────────▲──────────▲──────────────┘
-                │          │           │          │          │   (implementan puertos)
-         OpenCV        Tesseract     Regex     RapidFuzz   Excel (repos + UoW)
-              infrastructure (adaptadores secundarios)
+       📱 Fotografía de la factura
+                  │
+                  ▼
+       🖼️ Preprocesamiento (OpenCV)
+                  │
+                  ▼
+        🔤 Reconocimiento OCR
+             (Tesseract)
+                  │
+                  ▼
+       🧮 Extracción de información
+          (Regex + RapidFuzz)
+                  │
+                  ▼
+          ✏️ Revisión del usuario
+                  │
+                  ▼
+          ✅ Confirmación manual
+                  │
+                  ▼
+         📊 Actualización de Excel
+                  │
+                  ▼
+       📚 Historial + Alias aprendidos
 ```
 
-**Regla de dependencias:** `ui → application → domain` y `infrastructure → application/domain`. Nada del núcleo importa de `infrastructure` ni de `ui`. `composicion.py` es el único lugar que ensambla las piezas concretas.
+### Etapas del procesamiento
 
-### Principios SOLID aplicados
+| Etapa | Descripción | Tecnología |
+|---|---|---|
+| 1. Captura | Recepción de la fotografía de la factura. | Streamlit |
+| 2. Preprocesamiento | Escala de grises, reescalado, reducción de ruido y binarización adaptativa. | OpenCV |
+| 3. Reconocimiento | Extracción de palabras, texto y coordenadas espaciales. | Tesseract |
+| 4. Parsing | Agrupación por renglones y extracción de cantidades y descripciones mediante expresiones regulares. | Regex |
+| 5. Identificación | Comparación contra el catálogo y los alias existentes. | RapidFuzz |
+| 6. Validación | Revisión y corrección de los productos detectados. | Streamlit |
+| 7. Persistencia | Actualización de existencias, registro de movimientos y almacenamiento de alias. | OpenPyXL |
 
-| Principio | Dónde se ve |
+---
+
+## 🖥️ Uso del sistema
+
+### 1. Capturar una factura
+
+El usuario puede cargar una imagen desde el equipo o tomar una fotografía directamente desde el celular.
+
+### 2. Procesar la información
+
+El motor OCR analiza la imagen y genera una propuesta de productos, cantidades y coincidencias con el catálogo existente.
+
+### 3. Revisar y corregir
+
+Desde la interfaz se puede:
+
+- Modificar las cantidades detectadas.
+- Seleccionar otro producto del catálogo.
+- Excluir registros incorrectos.
+- Agregar productos manualmente.
+- Corregir las coincidencias sugeridas.
+
+### 4. Confirmar la operación
+
+Al seleccionar **Confirmar y actualizar inventario**, el sistema registra los movimientos aprobados y actualiza el archivo Excel.
+
+### 5. Consultar el inventario
+
+La pestaña Inventario actual permite consultar las existencias después de cada operación.
+
+> ⚠️ Antes de confirmar, cierra `inventario.xlsx` si está abierto en Excel para evitar bloqueos del archivo.
+
+---
+
+## 🛠️ Requisitos e instalación
+
+### Requisitos previos
+
+- Python 3.10 o superior.
+- Tesseract OCR.
+- Idioma español (`spa`) instalado en Tesseract.
+- Git (opcional).
+
+### 1. Instalar Tesseract OCR
+
+| Sistema operativo | Instalación |
 |---|---|
-| **S**RP | Cada clase tiene un motivo de cambio: `PreprocesadorOpenCV` (imagen), `MotorTesseract` (OCR), `ParserRegex` (interpretar renglones), `EmparejadorCatalogo` (cruce con catálogo), cada repositorio (una hoja). |
-| **O**CP | Nuevos formatos de factura = nuevos patrones en `ConfigParser.patrones` sin tocar el parser. Cambiar de Excel a SQLite = nuevo adaptador, sin tocar casos de uso. |
-| **L**SP | Cualquier objeto que cumpla el `Protocol` es intercambiable; las pruebas usan dobles en memoria en lugar del Excel real. |
-| **I**SP | Puertos pequeños y separados: lectura (`LectorCatalogo`, `LectorInventario`) vs. escritura (`RepositorioInventario`, `RepositorioHistorial`, `RepositorioAlias`). |
-| **D**IP | Los casos de uso reciben puertos por constructor; no instancian nada concreto. |
+| Windows | [Instalador UB-Mannheim](https://github.com/UB-Mannheim/tesseract/wiki). Seleccionar el paquete de idioma Spanish. |
+| Ubuntu / Debian | `sudo apt install tesseract-ocr tesseract-ocr-spa` |
+| macOS | `brew install tesseract tesseract-lang` |
 
-**Unidad de trabajo:** `ConfirmarEntrada` abre una `UnidadDeTrabajo`, aplica todas las líneas y hace `commit()` una sola vez. Si algo falla (producto inexistente, archivo bloqueado), **no se escribe nada**. El guardado de Excel es atómico (archivo temporal + reemplazo).
-
----
-
-## 📁 Estructura del proyecto
-
-```text
-inventario-ocr/
-├── app.py                          # Entrada: streamlit run app.py
-├── data/inventario.xlsx            # Hojas: Inventario, Historial, Alias
-├── scripts/crear_excel_ejemplo.py  # Regenera el Excel de ejemplo
-├── src/inventario_ocr/
-│   ├── domain/                     # Núcleo puro (sin librerías externas)
-│   │   ├── models.py               # Entidades y objetos de valor
-│   │   ├── errors.py               # Errores de negocio
-│   │   ├── texto.py                # normalizar()
-│   │   └── lineas.py               # agrupar_en_lineas() por coordenadas
-│   ├── application/
-│   │   ├── ports/                  # Interfaces (Protocol): imagen, ocr, parser,
-│   │   │                           #   similitud, catalogo, persistencia, reloj
-│   │   ├── services/emparejador.py # alias primero, luego similitud
-│   │   └── use_cases/              # procesar_factura, confirmar_entrada,
-│   │                               #   consultar_inventario
-│   ├── infrastructure/             # Adaptadores secundarios
-│   │   ├── imagen/opencv_preprocesador.py
-│   │   ├── ocr/tesseract_motor.py
-│   │   ├── parsing/parser_regex.py
-│   │   ├── similitud/rapidfuzz_buscador.py
-│   │   ├── persistencia/           # libro_excel.py, repositorios_excel.py
-│   │   ├── config.py               # Configuración por variables de entorno
-│   │   └── reloj.py
-│   ├── ui/                         # Adaptador primario
-│   │   ├── streamlit_app.py
-│   │   └── conversion.py           # filas de tabla -> objetos del dominio
-│   └── composicion.py              # Raíz de composición (inyección de dependencias)
-├── tests/
-│   ├── unit/                       # Dominio, parser, casos de uso (con dobles)
-│   └── integration/                # Excel real y pipeline OCR completo
-├── pyproject.toml · requirements.txt · requirements-dev.txt · .gitignore
-└── README.md
-```
-
----
-
-## 🔄 Cómo funciona
-
-```text
-📱 Foto → 🖼️ Limpieza (OpenCV) → 🔤 OCR (Tesseract) → 📏 Renglones por coordenadas → 🧮 Regex
-                                                                                      │
-      📊 Excel actualizado ← ✅ Confirmas ← ✏️ Revisas y corriges ← 🔗 Cruce con catálogo
-```
-
-1. **Preprocesamiento:** escala de grises, aumento de tamaño (con tope), reducción de ruido y binarización adaptativa.
-2. **OCR por coordenadas:** `image_to_data` devuelve cada palabra con su posición; se agrupan por renglón.
-3. **Parseo con Regex:** se descartan encabezados y totales (TOTAL, IVA, NIT…) y se extrae `cantidad + producto`.
-4. **Emparejamiento:** primero alias aprendidos, luego similitud de texto (`RapidFuzz`) con umbral.
-5. **Revisión humana:** tabla editable con similitud y confianza del OCR por fila.
-6. **Actualización:** al confirmar se suma el stock, se registra el historial y se guardan alias nuevos.
-
----
-
-## 🛠️ Instalación
-
-Requiere **Python 3.10+**.
-
-### 1. Instalar Tesseract (motor del OCR)
-
-| Sistema | Comando / pasos |
-|---|---|
-| **Windows** | Instalador de [UB-Mannheim](https://github.com/UB-Mannheim/tesseract/wiki), marca el idioma **Spanish** y agrega `C:\Program Files\Tesseract-OCR` al `PATH` (o define `TESSERACT_CMD`). |
-| **Ubuntu/Debian** | `sudo apt install tesseract-ocr tesseract-ocr-spa` |
-| **macOS** | `brew install tesseract tesseract-lang` |
+Verificar la instalación:
 
 ```bash
 tesseract --version
-tesseract --list-langs   # debe aparecer 'spa'
+tesseract --list-langs
 ```
 
-### 2. Entorno de Python
+La lista de idiomas debe incluir `spa`.
+
+### 2. Clonar el repositorio
+
+```bash
+git clone <URL_DEL_REPOSITORIO>
+cd inventario-ocr
+```
+
+### 3. Crear el entorno virtual
 
 ```bash
 python -m venv venv
-venv\Scripts\activate        # Windows
-source venv/bin/activate     # Linux / macOS
+```
 
+Activar el entorno:
+
+**Windows:**
+
+```powershell
+venv\Scripts\activate
+```
+
+**Linux / macOS:**
+
+```bash
+source venv/bin/activate
+```
+
+### 4. Instalar dependencias
+
+```bash
 pip install -r requirements.txt
 ```
 
----
+### 5. Ejecutar la aplicación
 
-## ▶️ Uso
+```bash
+streamlit run app.py
+```
+
+La aplicación estará disponible en:
+
+```text
+http://localhost:8501
+```
+
+### Acceso desde el celular
+
+1. Conecta el celular y el computador a la misma red Wi-Fi.
+2. Identifica la dirección IP local del computador.
+3. Ejecuta Streamlit con:
 
 ```bash
 streamlit run app.py --server.address 0.0.0.0
 ```
 
-- **Desde el PC:** `http://localhost:8501`.
-- **Desde el celular:** mismo Wi-Fi y `http://IP-DE-TU-PC:8501`.
-- Si la cámara no abre (muchos navegadores móviles exigen HTTPS), usa **"Subir imagen"** y elige *Tomar foto*.
+4. Abre desde el celular:
 
-**Flujo:** sube o toma la foto → revisa la tabla (corrige cantidades, cambia el producto con el desplegable, desmarca **Incluir** o agrega filas con `+`) → **✅ Confirmar y actualizar inventario**. La pestaña **Inventario actual** muestra el stock.
+```text
+http://IP-DE-TU-PC:8501
+```
 
-> ⚠️ Cierra `inventario.xlsx` en Excel antes de confirmar; si está abierto, la app te avisará y no guardará nada.
+Si el navegador no permite acceder directamente a la cámara por no utilizar HTTPS, usa la opción de cargar imagen y selecciona tomar fotografía.
 
-### Variables de entorno (opcionales)
+---
 
-| Variable | Por defecto | Uso |
+## 🏛️ Arquitectura del proyecto
+
+El sistema implementa **Arquitectura Hexagonal (Ports & Adapters)**, separando las reglas de negocio de los detalles técnicos de infraestructura.
+
+El objetivo es mantener un núcleo independiente de frameworks, motores OCR y mecanismos de persistencia.
+
+### Diagrama de arquitectura
+
+```text
+┌───────────────────────────────────────────────┐
+│               ADAPTADOR PRIMARIO              │
+│                                               │
+│                 Streamlit UI                 │
+└──────────────────────┬────────────────────────┘
+                       │
+                       ▼
+┌───────────────────────────────────────────────┐
+│                  APPLICATION                  │
+│                                               │
+│              Casos de uso                    │
+│                                               │
+│  ProcesarFactura · ConfirmarFactura           │
+│  CorregirFactura · ConsultarInventario        │
+│                                               │
+│               Ports / Protocol                │
+└──────────────────────┬────────────────────────┘
+                       │
+                       ▼
+┌───────────────────────────────────────────────┐
+│                    DOMAIN                     │
+│                                               │
+│  Factura · Producto · Inventario              │
+│  Value Objects · Servicios · Errores          │
+│                                               │
+│          Reglas de negocio independientes     │
+└──────────────────────▲────────────────────────┘
+                       │
+                       │ Implementación de puertos
+                       │
+┌──────────────────────┴────────────────────────┐
+│              INFRASTRUCTURE                   │
+│                                               │
+│  OpenCV · Tesseract · Regex · RapidFuzz       │
+│  Excel Repositories · Unit of Work            │
+│                                               │
+└───────────────────────────────────────────────┘
+
+              Composition Root
+          (Inyección de dependencias)
+```
+
+### Responsabilidades por capa
+
+**Domain**
+
+Contiene las entidades, objetos de valor, reglas de negocio y excepciones del sistema. No depende de frameworks externos.
+
+**Application**
+
+Orquesta los casos de uso y define los contratos (Protocol) necesarios para interactuar con la infraestructura.
+
+**Infrastructure**
+
+Implementa los adaptadores concretos para procesamiento de imágenes, OCR, identificación de productos y persistencia en Excel.
+
+**UI**
+
+Proporciona la interfaz web mediante Streamlit y transforma las interacciones del usuario en operaciones de aplicación.
+
+**Composition Root**
+
+Centraliza la construcción de dependencias y conecta los casos de uso con sus implementaciones concretas.
+
+### Principios SOLID aplicados
+
+| Principio | Aplicación |
+|---|---|
+| SRP | Separación de responsabilidades entre preprocesamiento, OCR, parsing y persistencia. |
+| OCP | Posibilidad de incorporar nuevos patrones de facturas y adaptadores sin modificar el núcleo. |
+| LSP | Implementaciones intercambiables de los contratos definidos mediante Protocol. |
+| ISP | Interfaces segregadas según las operaciones de lectura y escritura. |
+| DIP | Los casos de uso dependen de abstracciones, no de implementaciones concretas. |
+
+---
+
+## 📁 Estructura de directorios
+
+```text
+inventario-ocr/
+│
+├── app.py
+│
+├── data/
+│   └── inventario.xlsx
+│
+├── scripts/
+│   └── crear_excel_ejemplo.py
+│
+├── src/
+│   └── inventario_ocr/
+│       │
+│       ├── domain/
+│       │   ├── __init__.py
+│       │   ├── factura.py
+│       │   ├── producto.py
+│       │   ├── inventario.py
+│       │   ├── valores.py
+│       │   ├── servicios.py
+│       │   └── errors.py
+│       │
+│       ├── application/
+│       │   ├── ports/
+│       │   └── use_cases/
+│       │
+│       ├── infrastructure/
+│       │   ├── imagen/
+│       │   ├── ocr/
+│       │   ├── parsing/
+│       │   ├── similitud/
+│       │   ├── persistencia/
+│       │   └── config.py
+│       │
+│       ├── ui/
+│       │   ├── streamlit_app.py
+│       │   └── conversion.py
+│       │
+│       └── composicion.py
+│
+├── tests/
+│   ├── unit/
+│   └── integration/
+│
+├── pyproject.toml
+├── requirements.txt
+├── requirements-dev.txt
+└── README.md
+```
+
+---
+
+## 📊 Persistencia y estructura de Excel
+
+La persistencia inicial utiliza un libro Excel local como almacenamiento de información.
+
+El archivo `data/inventario.xlsx` contiene tres hojas:
+
+| Hoja | Columnas | Propósito |
 |---|---|---|
-| `INVENTARIO_EXCEL` | `data/inventario.xlsx` | Ruta del Excel |
-| `OCR_IDIOMA` | `spa` | Idioma de Tesseract |
-| `OCR_PSM` | `6` | Modo de segmentación (`4` columnas, `11` texto disperso) |
-| `TESSERACT_CMD` | — | Ruta completa al ejecutable (Windows) |
-| `UMBRAL_SIMILITUD` | `70` | Similitud mínima para sugerir un producto |
+| Inventario | Producto, Stock, Ultima_Actualizacion | Catálogo maestro y existencias. |
+| Historial | Fecha, Texto_OCR, Producto_Asignado, Cantidad_Sumada | Auditoría de movimientos confirmados. |
+| Alias | Texto_OCR, Producto | Asociación entre lecturas OCR y productos reales. |
+
+### Aprendizaje incremental mediante Alias
+
+El sistema utiliza las correcciones confirmadas para mejorar futuras identificaciones.
+
+Ejemplo:
+
+| Texto detectado | Producto asignado |
+|---|---|
+| ARR DIANA 500G | Arroz Diana 500g |
+| ACEIT OLI 1L | Aceite de Oliva 1L |
+| LECHE ENT 1L | Leche Entera 1L |
+
+Cuando una lectura coincide exactamente con un alias aprendido, el sistema puede asociarla directamente al producto correspondiente.
+
+Si no existe una coincidencia exacta, utiliza RapidFuzz para calcular la similitud respecto al catálogo.
+
+Las correcciones realizadas durante la revisión pueden alimentar el diccionario de alias después de confirmar la operación.
+
+**Importante:** los productos agregados manualmente no generan alias automáticamente.
+
+---
+
+## ⚙️ Configuración
+
+El sistema permite ajustar diferentes parámetros mediante variables de entorno.
+
+| Variable | Valor predeterminado | Descripción |
+|---|---|---|
+| `INVENTARIO_EXCEL` | `data/inventario.xlsx` | Ubicación del archivo de inventario. |
+| `OCR_IDIOMA` | `spa` | Idioma del reconocimiento OCR. |
+| `OCR_PSM` | `6` | Modo de segmentación de Tesseract. |
+| `TESSERACT_CMD` | PATH del sistema | Ruta al ejecutable de Tesseract. |
+| `UMBRAL_SIMILITUD` | `70` | Porcentaje mínimo para sugerir coincidencias. |
+
+### Ajustes según el proveedor
+
+| Necesidad | Archivo |
+|---|---|
+| Adaptar patrones de extracción de productos. | `infrastructure/parsing/parser_regex.py` |
+| Excluir encabezados, subtotales y datos irrelevantes. | `infrastructure/parsing/parser_regex.py` |
+| Ajustar procesamiento y limpieza de imágenes. | `infrastructure/imagen/opencv_preprocesador.py` |
+| Modificar el umbral de coincidencia. | Configuración del sistema. |
+
+> ⚠️ Productos con presentaciones similares, como Arroz Diana de 500 g y 1 kg, requieren especial atención durante la validación.
 
 ---
 
 ## 🧪 Pruebas
 
+El proyecto contempla pruebas unitarias y de integración para validar las reglas de negocio y el comportamiento de los adaptadores.
+
+Instalar las dependencias de desarrollo:
+
 ```bash
 pip install -r requirements-dev.txt
+```
+
+Ejecutar la suite:
+
+```bash
 pytest
 ```
 
-Las pruebas unitarias usan dobles en memoria (sin Excel ni Tesseract). La de extremo a extremo se omite sola si Tesseract no está instalado.
+### Tipos de pruebas
 
----
-
-## 📊 Estructura del Excel
-
-| Hoja | Columnas |
+| Tipo | Objetivo |
 |---|---|
-| **Inventario** | `Producto` · `Stock` · `Ultima_Actualizacion` |
-| **Historial** | `Fecha` · `Texto_OCR` · `Producto_Asignado` · `Cantidad_Sumada` |
-| **Alias** | `Texto_OCR` · `Producto` |
+| Unitarias | Validar entidades, objetos de valor, servicios y casos de uso. |
+| Integración | Comprobar el funcionamiento de los repositorios y el libro Excel. |
+| Pipeline OCR | Validar el procesamiento de imágenes y la extracción de información. |
 
-Reemplaza los productos de ejemplo por tu catálogo real (nombres estándar, p. ej. `Arroz Diana 500g`). Para regenerar el ejemplo: `python scripts/crear_excel_ejemplo.py`.
-
----
-
-## 🧠 Cómo aprende el sistema
-
-Cada vez que confirmas, la corrección se guarda en la hoja **Alias** (comparada sin tildes, mayúsculas ni signos). Si hoy el OCR lee `ARR DIANA 500G` y lo asignas a `Arroz Diana 500g`, la próxima vez aparece solo, con 100 % de similitud. Si corriges un alias, el nuevo valor lo sobrescribe. Las filas agregadas a mano no crean alias.
-
----
-
-## ⚙️ Ajustes que probablemente necesitarás
-
-| Dónde | Qué ajustar | Cuándo |
-|---|---|---|
-| `infrastructure/parsing/parser_regex.py` → `PATRON_INICIO` / `PATRON_FINAL` (o pasar tus propios `patrones` a `ConfigParser`) | Formato de línea; deben tener los grupos `cantidad` y `producto` | Casi siempre: cada proveedor imprime distinto |
-| mismo archivo → `IGNORAR`, `cantidad_maxima` | Palabras que descartan un renglón; tope de cantidad | Si entran encabezados o totales |
-| `OCR_PSM` | `4` o `11` | Si el OCR mezcla renglones |
-| `infrastructure/imagen/opencv_preprocesador.py` → `ConfigPreprocesamiento` | `bloque`, `constante`, `binarizar=False` | Letras cortadas o mucho ruido |
-| `UMBRAL_SIMILITUD` | Valor 0-100 | Si sugiere demasiado o muy poco |
-
-> 💡 Cuidado con productos casi idénticos (`Arroz Diana 500g` vs `1kg`): se parecen mucho en texto. Por eso la revisión humana no es opcional.
-
----
-
-## 📸 Consejos para mejores fotos
-
-- **Luz uniforme**, sin sombra de tu celular sobre el papel.
-- **Fondo oscuro** para que la factura resalte.
-- **Papel estirado**, sobre todo en tirillas térmicas.
-- **De frente y sin inclinar**, llenando el encuadre y con el texto nítido.
-
----
-
-## 🩺 Problemas frecuentes
-
-| Síntoma | Causa probable / solución |
-|---|---|
-| "Tesseract no está instalado…" | Falta Tesseract o el `PATH`. En Windows define `TESSERACT_CMD`. |
-| "Tesseract falló… idioma" | Falta el idioma `spa`. Revisa `tesseract --list-langs` o usa `OCR_IDIOMA=eng`. |
-| "Cierra el archivo en Excel…" | `inventario.xlsx` está abierto. Ciérralo y confirma de nuevo (no se guardó nada). |
-| La tabla sale vacía | Los patrones Regex no coinciden con tu formato. Ajusta `parser_regex.py`. |
-| La cámara no abre en el celular | El navegador exige HTTPS. Usa "Subir imagen" → *Tomar foto*. |
+Las pruebas unitarias utilizan dobles en memoria para evitar depender de archivos físicos. Las pruebas de integración que requieren Tesseract pueden omitirse cuando el motor no está instalado en el entorno.
 
 ---
 
 ## ⚠️ Limitaciones conocidas
 
-- **Excel como base de datos:** sirve para un negocio pequeño, no para varios usuarios simultáneos. Migrar a SQLite solo requiere nuevos adaptadores de persistencia (los puertos ya existen).
-- **Facturas duplicadas:** no se detectan; escanear dos veces suma doble. Revisa `Historial` antes de reprocesar.
-- **Sin corrección de perspectiva:** las fotos muy inclinadas rinden peor.
+- **Calidad de imagen:** fotografías borrosas, inclinadas o con sombras pueden reducir la precisión del OCR.
+- **Formatos de proveedores:** las facturas presentan estructuras diferentes y pueden requerir patrones específicos de extracción.
+- **Abreviaturas:** algunos nombres comerciales pueden generar coincidencias incorrectas.
+- **Presentaciones similares:** productos con nombres parecidos y diferentes unidades necesitan validación humana.
+- **Concurrencia:** Excel está pensado para operación local de un usuario. Para varios usuarios simultáneos se recomienda migrar la persistencia a SQLite u otra base de datos.
+- **Acceso desde móviles:** algunos navegadores restringen el acceso directo a la cámara en conexiones HTTP locales.
+
+### Recomendaciones para fotografiar facturas
+
+- Utilizar iluminación uniforme.
+- Evitar sombras sobre el papel.
+- Mantener la factura completamente extendida.
+- Tomar fotografías de frente.
+- Procurar que el texto tenga suficiente nitidez y contraste.
 
 ---
 
 ## 🗺️ Hoja de ruta
 
-- [x] Pipeline base: preprocesamiento → OCR → Regex → revisión → Excel
-- [x] Tabla de alias que aprende de las correcciones
-- [x] Arquitectura hexagonal, SOLID y pruebas automatizadas
-- [ ] Probar con 3 a 5 facturas reales de tus proveedores y afinar los patrones Regex
-- [ ] Corrección de perspectiva (detectar bordes y enderezar) → nuevo adaptador de `PreprocesadorImagen`
-- [ ] Detección de facturas duplicadas (hash de imagen o número de factura)
-- [ ] Botón para deshacer la última operación usando `Historial`
-- [ ] Adaptadores SQLite con exportación a Excel
+### Implementado
+
+- [x] Pipeline de procesamiento OpenCV → Tesseract → Regex → RapidFuzz.
+- [x] Interfaz de revisión y confirmación mediante Streamlit.
+- [x] Actualización del inventario en Excel.
+- [x] Registro de historial de movimientos.
+- [x] Aprendizaje incremental mediante alias.
+- [x] Separación del dominio en módulos independientes.
+- [x] Arquitectura hexagonal con contratos e inyección de dependencias.
+- [x] Persistencia atómica mediante archivo temporal y reemplazo.
+
+### En desarrollo / pendiente
+
+- [ ] Calibrar patrones Regex con 3–5 formatos reales de proveedores.
+- [ ] Persistir la huella de `FotoFactura` para detectar facturas duplicadas.
+- [ ] Implementar deshacer la última operación y corrección de movimientos.
+- [ ] Incorporar detección de bordes y corrección de perspectiva con OpenCV.
+- [ ] Implementar adaptadores de persistencia SQLite.
+- [ ] Incorporar exportación periódica de información a Excel.
 
 ---
 
-## 🧰 Tecnologías
+## 🧰 Tecnologías utilizadas
 
-Python · OpenCV · Tesseract OCR (`pytesseract`) · RapidFuzz · OpenPyXL · Streamlit · Pandas · Pytest
+| Categoría | Tecnologías |
+|---|---|
+| Lenguaje | Python 3.10+ |
+| Interfaz | Streamlit |
+| Procesamiento de imágenes | OpenCV |
+| Reconocimiento OCR | Tesseract OCR, Pytesseract |
+| Extracción de información | Expresiones regulares (Regex) |
+| Similitud de texto | RapidFuzz |
+| Persistencia | OpenPyXL, Excel |
+| Manipulación de datos | Pandas |
+| Arquitectura | Hexagonal (Ports & Adapters) |
+| Pruebas | Pytest |
 
-> **Sobre "sin IA":** no usa modelos de IA generativa ni servicios externos. Tesseract internamente usa una red neuronal (LSTM) para reconocer caracteres, pero corre 100 % local.
+### Nota sobre inteligencia artificial
+
+Este proyecto no utiliza modelos generativos, LLMs, servicios de visión artificial en la nube ni APIs externas.
+
+El reconocimiento de caracteres se realiza localmente mediante Tesseract OCR, que utiliza modelos de reconocimiento basados en redes neuronales LSTM tradicionales.
+
+El procesamiento funciona en CPU y no requiere conexión a internet una vez instaladas las dependencias.
+
+---
+
+## 🎯 Objetivo del proyecto
+
+Desarrollar una herramienta práctica que reduzca el trabajo manual asociado al registro de facturas y la actualización de inventarios, manteniendo la trazabilidad de las operaciones y el control humano sobre cada modificación.
+
+El proyecto también busca aplicar principios de ingeniería de software como arquitectura hexagonal, separación de responsabilidades, inversión de dependencias, pruebas automatizadas y persistencia segura en una solución de uso real.

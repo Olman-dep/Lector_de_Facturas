@@ -1,25 +1,36 @@
-"""Errores del dominio/aplicación. Los adaptadores traducen sus fallas técnicas a estos."""
+"""Errores de negocio. Las capas externas solo necesitan capturar ErrorDominio."""
+from __future__ import annotations
 
 
 class ErrorDominio(Exception):
-    """Base: mensajes pensados para mostrarse al usuario."""
+    """Base de todos los errores de negocio."""
 
 
-class ImagenInvalidaError(ErrorDominio):
+class ValorInvalido(ErrorDominio):
     pass
 
 
-class MotorOCRNoDisponibleError(ErrorDominio):
+class FotoIlegible(ErrorDominio):
     pass
 
 
-class ArchivoBloqueadoError(ErrorDominio):
+class FacturaNoEncontrada(ErrorDominio):
     pass
 
 
-class ProductoDesconocidoError(ErrorDominio):
+class FacturaDuplicada(ErrorDominio):
     pass
 
 
-class LineaInvalidaError(ErrorDominio):
+class EstadoFacturaInvalido(ErrorDominio):
     pass
+
+
+class ExistenciaInsuficiente(ErrorDominio):
+    def __init__(self, producto: str, disponible: float, requerido: float) -> None:
+        self.producto = producto
+        self.disponible = disponible
+        self.requerido = requerido
+        super().__init__(
+            f"No hay existencia suficiente de '{producto}': hay {disponible:g} y se intenta restar {requerido:g}."
+        )
